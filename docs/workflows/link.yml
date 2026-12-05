@@ -1,0 +1,72 @@
+name: Internal linker
+
+on:
+  schedule:
+    # Backup schedule, every 30 min 09:47-21:17 IST, Mon-Sat. GitHub often delays or skips
+    # scheduled runs (worst on the hour and half hour, hence :17/:47); the MasterSheet's
+    # LinkerStatus.gs is the reliable trigger: it starts a run whenever articles are waiting.
+    - cron: "17,47 4-15 * * 1-6"
+  # Instant trigger: the MasterSheet's Apps Script sends this right after it creates a draft
+  # (see SETUP.md, "Instant trigger"). The run processes every ready draft, as a scheduled run does.
+  repository_dispatch:
+    types: [draft-created]
+  workflow_dispatch:
+    inputs:
+      post_id:
+        description: "Process only this WordPress post id (optional)"
+        required: false
+      dry_run:
+        description: "Dry run (log proposed links, don't edit WordPress)"
+        type: boolean
+        default: true
+
+concurrency:
+  group: internal-linker
+  cancel-in-progress: false
+
+env:
+  PYTHONUNBUFFERED: "1"   # show log lines live instead of at the end
+
+jobs:
+  link:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements.txt
+
+      - name: Run linker
+        env:
+          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+          MASTERSHEET_ID: ${{ secrets.MASTERSHEET_ID }}
+          CONTROL_SHEET_ID: ${{ secrets.CONTROL_SHEET_ID }}
+          WP_USERNAME: ${{ secrets.WP_USERNAME }}
+          WP_APP_PASSWORD: ${{ secrets.WP_APP_PASSWORD }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          GEMINI_MODEL: ${{ vars.GEMINI_MODEL }}
+          # Scheduled runs follow the repo variable DRY_RUN (defaults to dry run until you set it to "false").
+          DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && (inputs.dry_run && 'true' || 'false') || vars.DRY_RUN || 'true' }}
+          EVENT_POST_ID: ${{ github.event.client_payload.post_ids || github.event.client_payload.post_id }}
+          MANUAL_POST_ID: ${{ inputs.post_id }}
+        run: |
+          if [ -n "$MANUAL_POST_ID" ]; then
+            python -m linker.main --post-id "$MANUAL_POST_ID"
+          elif [[ "$EVENT_POST_ID" =~ ^[0-9]+(,[0-9]+)*$ ]]; then
+            python -m linker.main --event-post-id "$EVENT_POST_ID"
+          else
+            python -m linker.main
+          fi
+
+      - name: Upload run report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: linker-report-${{ github.run_id }}
+          path: out/
+          if-no-files-found: ignore
+          retention-days: 14

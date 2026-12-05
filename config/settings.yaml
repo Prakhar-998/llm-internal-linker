@@ -1,0 +1,97 @@
+# Tunable knobs for the linker. Secrets never go here; they come from environment variables.
+
+wordpress:
+  base_url: "https://www.acmehub.example/blog"
+  # Only posts in these statuses are ever edited. Published posts are never touched.
+  editable_statuses: ["draft", "pending"]
+  # Links starting with any of these count as INTERNAL (blog posts and Acme program pages).
+  # Program page URLs from program_pages.csv are added automatically.
+  internal_link_prefixes: ["https://www.acmehub.example/"]
+
+mastersheet:
+  # Tabs the bot reads (read-only). Tabs whose names look like Mon'YY are picked up automatically
+  # when auto_detect_month_tabs is true, so a new month needs no config change.
+  auto_detect_month_tabs: true
+  extra_tabs: []
+  columns:
+    draft_link: "Draft Link"
+    live_link: "Live Link"
+    primary_keyword: ["Primary Keyword", "Keyword"]
+    topic: ["Topic", "Blog Title"]
+    publishing_status: "Publishing Status"
+    content_status: "Content Status"
+    wp_category: "WP Category"
+    wp_category_2: "WP Category 2"
+  # A row is "ready for linking" when it has a draft link and content status is one of these.
+  ready_content_statuses: ["Ready to Publish"]
+
+linking:
+  # Budget = TOTAL internal links per article, including links the writer already added.
+  # New links placed = budget - existing internal links (never negative).
+  words_per_link: 275        # ~1 internal link per this many words
+  min_links: 3
+  max_links: 8
+  count_external_in_budget: false   # true: external links also eat into the budget
+  program_links_min: 1       # guaranteed program landing page links (existing ones count)
+  program_links_max: 2
+  same_category_min_share: 0.6
+  max_candidates_for_llm: 14
+  # Wording rules
+  blog_anchor_verbatim: true        # blog links: anchor must be words already in the sentence
+  # Programme links: 0 = only on words the writer already used (like blog links). Inserted phrases
+  # ("…, often taught in an AI in operations course,") read as forced ads on finished articles.
+  # Set e.g. 6 to allow a short inserted phrase again, in learning/career sentences only.
+  program_max_added_words: 0
+  # If the post's own programme couldn't be linked on the writer's words, add ONE short new sentence
+  # carrying a programme anchor (program_pages.csv `anchors`) at the end of a paragraph about skills,
+  # learning or the programme's topic; the conclusion only as a last resort. Writer sentences untouched.
+  program_bridge_sentence: true
+  bridge_max_words: 30
+  # Spacing / hygiene
+  max_new_links_per_paragraph: 1
+  max_total_links_per_paragraph: 2  # existing + new links in one paragraph
+  min_sentence_gap: 1        # no new link within this many sentences of any other link
+                             # (1 = never in the same or an adjacent sentence)
+  skip_after_headings: ["faq", "frequently asked questions"]   # FAQ sections: see link_in_faq
+  link_in_faq: true          # links allowed in plain FAQ answers (never in FAQ plugin blocks)
+  link_in_lists: true        # links allowed in bullet points (each bullet counts as its own block)
+  skip_first_paragraphs: 1   # leave the intro paragraph alone (fallback for posts without an H2)
+  skip_before_first_h2: true # no new links anywhere in the intro (everything before the first H2)
+  max_same_anchor_per_page: 3  # an anchor -> page pair live this many times across the blog is not
+                               # used again; the bot picks another variant so anchors don't repeat
+
+weights:
+  type:       { program: 1.0, pillar: 0.7, blog: 0.5 }
+  category:   { same: 1.0, adjacent: 0.4, other: 0.1 }
+  orphan_boost_max: 0.3      # added for targets with zero inbound links, scaled down as inbound grows
+  orphan_inbound_cap: 5      # at or above this many inbound links, no boost
+  min_relevance: 0.15        # blog targets below this relevance are dropped (programs are exempt)
+
+llm:
+  model_env: "GEMINI_MODEL"          # set GEMINI_MODEL in the workflow to change model without code edits
+  default_model: "gemini-3.8-flash"   # gemini-2.5-flash is closed to new API keys
+  # Tried in order if the main model stays overloaded (503/429) or isn't available. flash-lite is
+  # left out on purpose: it proposed very few links in the first backfill. Keyword matches don't
+  # need the LLM at all, so a busy model costs only the extra links Gemini would have found.
+  fallback_models: ["gemini-3.6-flash"]
+  # Backup outside Google, used only when no Gemini model can answer. Needs the GROQ_API_KEY
+  # secret (free at console.groq.com); without it nothing changes.
+  backup_model: "openai/gpt-oss-120b"
+  temperature: null                   # null = model default (Google recommends it for Gemini 3+)
+  thinking_level: "low"               # low = fast; set null to let the model think as long as it likes
+  timeout_seconds: 300
+  retries: 2                          # retries (15s, 30s) on the last model tried; the main model gets 1
+                                      # quick retry, then the fallback, and is skipped for 10 min if busy
+  repair_rounds: 1                    # extra Gemini call for links still missing (0 = off)
+  max_sentences_for_llm: 40           # only the most link-worthy sentences are sent, keeps calls fast
+  max_rewrite_similarity_drop: 0.45  # reject rewrites that change more than this share of the sentence
+
+run:
+  max_posts_per_run: 5
+  cooloff_minutes: 10            # skip a draft someone saved this recently (they may still be editing)
+  link_check_after_minutes: 60   # after linking + publish, check the bot's links survived editing
+  link_checks_per_run: 15
+  retries_per_run: 3             # unfinished posts (error / edited / published too soon) retried per run
+  max_errors_per_post: 5         # after this many errors a post is left for a person to check
+  error_backoff_minutes: 120     # after an error, wait this long before trying that post again
+  max_run_minutes: 18            # stop starting new drafts after this (job limit is 30); the rest go next run
